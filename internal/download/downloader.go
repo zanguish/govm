@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 
 	"github.com/zanguish/govm/internal/config"
 )
@@ -108,15 +109,22 @@ func (d *Downloader) DownloadWithContext(ctx context.Context, version string, pr
 func buildDownloadURL(version string) string {
 	goos := config.GetOS()
 	arch := config.GetArchitecture()
-	filename := fmt.Sprintf("go%s.%s-%s.tar.gz", version, goos, arch)
+	filename := fmt.Sprintf("go%s.%s-%s.%s", version, goos, arch, getExt())
 	return fmt.Sprintf("%s%s", config.AliyunMirrorURL, filename)
 }
 
 func buildTempFilePath(version string) string {
 	goos := config.GetOS()
 	arch := config.GetArchitecture()
-	filename := fmt.Sprintf("go%s.%s-%s.tar.gz", version, goos, arch)
+	filename := fmt.Sprintf("go%s.%s-%s.%s", version, goos, arch, getExt())
 	return filepath.Join(os.TempDir(), filename)
+}
+
+func getExt() string {
+	if runtime.GOOS == "windows" {
+		return "zip"
+	}
+	return "tar.gz"
 }
 
 func calculateProgress(current, total int64) float64 {

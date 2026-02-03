@@ -2,15 +2,16 @@ package install
 
 import (
 	"archive/tar"
+	"archive/zip"
 	"compress/gzip"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 
 	"github.com/zanguish/govm/internal/config"
+	"github.com/zanguish/govm/internal/version"
 )
 
 const (
@@ -19,11 +20,13 @@ const (
 
 type Installer struct {
 	installDir string
+	manager    *version.Manager
 }
 
 func NewInstaller() *Installer {
 	return &Installer{
 		installDir: config.GetInstallDir(),
+		manager:    version.NewManager(),
 	}
 }
 
@@ -34,8 +37,14 @@ func (i *Installer) Install(version string, archivePath string) error {
 		return fmt.Errorf("failed to prepare install directory: %w", err)
 	}
 
-	if err := extractTarGz(archivePath, targetDir); err != nil {
-		return fmt.Errorf("failed to extract archive: %w", err)
+	var extractErr error
+	if strings.HasSuffix(archivePath, ".zip") {
+		extractErr = extractZip(archivePath, targetDir)
+	} else {
+		extractErr = extractTarGz(archivePath, targetDir)
+	}
+	if extractErr != nil {
+		return fmt.Errorf("failed to extract archive: %w", extractErr)
 	}
 
 	return nil
@@ -49,11 +58,11 @@ func (i *Installer) Switch(version string) error {
 		return err
 	}
 
-	if err := os.RemoveAll(currentDir); err != nil {
-		return fmt.Errorf("failed to remove current link: %w", err)
+	if err := createJunction(currentDir, versionDir); err != nil {
+		return fmt.Errorf("failed to create link to version %s: %w", version, err)
 	}
 
-	return i.createVersionLink(versionDir, currentDir)
+	return nil
 }
 
 func (i *Installer) Remove(version string) error {
@@ -61,6 +70,11 @@ func (i *Installer) Remove(version string) error {
 
 	if err := validateVersionExists(versionDir); err != nil {
 		return fmt.Errorf("version %s is not installed", version)
+	}
+
+	currentVersion := i.manager.GetCurrentVersion()
+	if currentVersion == version {
+		return fmt.Errorf("cannot remove version %s: it is currently in use.", version)
 	}
 
 	return os.RemoveAll(versionDir)
@@ -72,13 +86,6 @@ func (i *Installer) buildVersionDir(version string) string {
 
 func (i *Installer) buildCurrentDir() string {
 	return filepath.Join(i.installDir, "current")
-}
-
-func (i *Installer) createVersionLink(versionDir, currentDir string) error {
-	if runtime.GOOS == "windows" {
-		return os.Rename(versionDir, currentDir)
-	}
-	return os.Symlink(versionDir, currentDir)
 }
 
 func prepareInstallDir(targetDir string) error {
@@ -114,6 +121,66 @@ func extractTarGz(archivePath, targetDir string) error {
 
 		if err := extractTarEntry(header, tarReader, targetDir); err != nil {
 			return err
+		}
+	}
+
+	return nil
+}
+
+func extractZip(archivePath, targetDir string) error {
+	file, err := os.Open(archivePath)
+	if err != nil {
+		return fmt.Errorf("failed to open archive: %w", err)
+	}
+	defer file.Close()
+
+	stat, err := file.Stat()
+	if err != nil {
+		return fmt.Errorf("failed to stat archive: %w", err)
+	}
+
+	zipReader, err := zip.NewReader(file, stat.Size())
+	if err != nil {
+		return fmt.Errorf("failed to create zip reader: %w", err)
+	}
+
+	for _, zipEntry := range zipReader.File {
+		name := strings.TrimPrefix(zipEntry.Name, gorootPrefix)
+		targetPath := filepath.Join(targetDir, name)
+
+		if zipEntry.FileInfo().IsDir() {
+			if err := os.MkdirAll(targetPath, 0755); err != nil {
+				return fmt.Errorf("failed to create directory: %w", err)
+			}
+			continue
+		}
+
+		if err := os.MkdirAll(filepath.Dir(targetPath), 0755); err != nil {
+			return fmt.Errorf("failed to create parent directory: %w", err)
+		}
+
+		zipFile, err := zipEntry.Open()
+		if err != nil {
+			return fmt.Errorf("failed to open zip entry: %w", err)
+		}
+
+		outFile, err := os.Create(targetPath)
+		if err != nil {
+			zipFile.Close()
+			return fmt.Errorf("failed to create file: %w", err)
+		}
+
+		if _, err := io.Copy(outFile, zipFile); err != nil {
+			zipFile.Close()
+			outFile.Close()
+			return fmt.Errorf("failed to write file: %w", err)
+		}
+
+		zipFile.Close()
+		outFile.Close()
+
+		if err := os.Chmod(targetPath, os.FileMode(zipEntry.Mode())); err != nil {
+			return fmt.Errorf("failed to chmod: %w", err)
 		}
 	}
 

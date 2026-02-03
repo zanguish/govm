@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 
@@ -58,7 +59,12 @@ func (m *Manager) FetchRemoteVersions() ([]Version, error) {
 
 	goos := config.GetOS()
 	arch := config.GetArchitecture()
-	pattern := fmt.Sprintf(`go([0-9]+\.[0-9]+\.[0-9]+)\.%s-%s\.tar\.gz`, goos, arch)
+	var pattern string
+	if runtime.GOOS == "windows" {
+		pattern = fmt.Sprintf(`go([0-9]+\.[0-9]+\.[0-9]+)\.%s-%s\.zip`, goos, arch)
+	} else {
+		pattern = fmt.Sprintf(`go([0-9]+\.[0-9]+\.[0-9]+)\.%s-%s\.tar\.gz`, goos, arch)
+	}
 	versionPattern := regexp.MustCompile(pattern)
 	matches := versionPattern.FindAllStringSubmatch(string(body), -1)
 
@@ -116,17 +122,28 @@ func (m *Manager) GetInstalledVersions() ([]Version, error) {
 }
 
 func (m *Manager) GetCurrentVersion() string {
-	goPath := filepath.Join(m.installDir, "current", "bin", "go")
+	currentDir := filepath.Join(m.installDir, "current")
+
+	goBin := "go"
+	if runtime.GOOS == "windows" {
+		goBin = "go.exe"
+	}
+	goPath := filepath.Join(currentDir, "bin", goBin)
 	if _, err := os.Stat(goPath); err != nil {
 		return ""
 	}
 
-	data, err := os.ReadFile(filepath.Join(m.installDir, "current", "VERSION"))
+	link, err := filepath.EvalSymlinks(currentDir)
 	if err != nil {
 		return ""
 	}
 
-	// VERSION file contains multiple lines, we only need the first line with version
+	versionFile := filepath.Join(link, "VERSION")
+	data, err := os.ReadFile(versionFile)
+	if err != nil {
+		return ""
+	}
+
 	lines := strings.Split(string(data), "\n")
 	if len(lines) == 0 {
 		return ""

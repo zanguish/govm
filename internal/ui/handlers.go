@@ -45,7 +45,7 @@ func (m Model) filterVersions(command string) []version.Version {
 		}
 	case styles.CmdRemove:
 		for _, v := range m.versions {
-			if v.Status == version.StatusInstalled {
+			if v.Status != version.StatusCurrent {
 				filtered = append(filtered, v)
 			}
 		}
